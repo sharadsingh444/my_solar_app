@@ -4,21 +4,7 @@ import json
 from pathlib import Path
 from datetime import datetime
 
-SOURCE = 'https://www.uprvunl.org/sites/default/files/Public%20Notice/Letter_No.%20276-with-all-attachment-06.07.2026.pdf'
-
-def tariff_for(category, load):
-    if load <= 0:
-        raise ValueError('Contracted load must be positive.')
-    if category == 'urban':
-        code, fixed, rates = 'LMV-1(c)(2)', 110, [5.5, 5.5, 6, 6.5]
-    else:
-        code, fixed, rates = 'LMV-1(a)(2)', 90, [3.35, 3.85, 5, 5.5]
-    return {'name': f'UPPCL FY 2026-27 {code} {category} non-lifeline; {load:g} kW; base charges only',
-            'slabs': [{'up_to': limit, 'rate': rate} for limit, rate in zip([100,150,300,None], rates)],
-            'fixed_monthly': fixed * load, 'export_rate': 0,
-            'contracted_load_kw': load, 'fixed_rate_per_kw': fixed,
-            'category': code, 'source': SOURCE,
-            'note': 'No export credit assumed. Excludes duties, FPPAS, rebates and other adjustments.'}
+from src.tariffs import tariff_for  # single source of truth for UPPCL rates
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

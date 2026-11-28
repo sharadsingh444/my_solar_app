@@ -18,3 +18,12 @@ def test_features():
     r=make_features(df)
     assert r.lag_24.iloc[168]==144
     assert r.rolling_24.iloc[168]==155.5
+
+def test_tariff_selection():
+    from src.tariffs import tariff_for
+    t = tariff_for('rural', 3)
+    assert t['fixed_monthly'] == 270 and t['slabs'][0]['rate'] == 3.35
+    assert charge(120, tariff_for('urban', 2)) == 100*5.5 + 20*5.5 + 220
+    import pytest
+    with pytest.raises(ValueError):
+        tariff_for('urban', 1)

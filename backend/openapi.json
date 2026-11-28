@@ -1,0 +1,1461 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Home-Solar API",
+    "version": "1.0.0",
+    "description": "REST API of Home-Solar (CS698B): household electricity forecasting, rooftop-solar estimation and UPPCL bill estimation for household BR02 (CEEW smart-meter data, Bareilly) with Open-Meteo weather (M01).\n\nAll times are IST (Asia/Kolkata); an hourly timestamp is the start of its hour. Local development only: no authentication.\n\nPlugins: see the Plugins tag and PLUGINS.md."
+  },
+  "servers": [
+    {
+      "url": "/api",
+      "description": "This Express backend"
+    }
+  ],
+  "tags": [
+    {
+      "name": "System"
+    },
+    {
+      "name": "Data"
+    },
+    {
+      "name": "Forecast"
+    },
+    {
+      "name": "Billing"
+    },
+    {
+      "name": "Model"
+    },
+    {
+      "name": "Plugins"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Backend and ML service status",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "ml": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "status": {
+                          "type": "string"
+                        },
+                        "model_ready": {
+                          "type": "boolean"
+                        },
+                        "house_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "ml_error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/households": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "List households",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "house_id": {
+                        "type": "string"
+                      },
+                      "weather_id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/households/{id}": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "One household",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "BR02"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "house_id": {
+                      "type": "string"
+                    },
+                    "weather_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readings/{id}": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Most recent stored hourly readings, oldest first",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "BR02"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 168
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Reading"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readings": {
+      "post": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Append clean hourly readings (JSON)",
+        "description": "Timestamps must be unique whole hours after the latest stored reading. Does not retrain.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NewReading"
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "added": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readings/raw": {
+      "post": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "ETL raw meter + weather CSVs (preview or commit)",
+        "description": "Runs the same ETL as the offline pipeline: selects BR02/M01, converts to hourly IST, merges, and appends only complete hours newer than the latest stored hour.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RawUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawUploadReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/forecast/dates": {
+      "get": {
+        "tags": [
+          "Forecast"
+        ],
+        "summary": "Valid historical forecast start times",
+        "description": "A start is valid when the previous 168 hours have consumption and the next `hours` have weather.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 168,
+              "default": 24
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dates": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2021-02-20T00:00:00+05:30"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/predict": {
+      "post": {
+        "tags": [
+          "Forecast"
+        ],
+        "summary": "Forecast demand, solar, grid import and monthly bill",
+        "description": "Hourly demand is predicted recursively by the deployed model; solar = capacity × radiation/1000 × performance ratio. The monthly scenario repeats the forecast average day for scenario_days.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PredictRequest"
+              },
+              "example": {
+                "mode": "historical",
+                "start": "2021-02-20T00:00:00+05:30",
+                "forecast_hours": 24,
+                "panel_capacity_kw": 3,
+                "performance_ratio": 0.8,
+                "scenario_days": 30,
+                "tariff_category": "urban",
+                "contracted_load_kw": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tariffs": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Selectable UPPCL tariffs",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "fixed_rate_per_kw": {
+                            "type": "number"
+                          },
+                          "slabs": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/TariffSlab"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "contracted_load_kw": {
+                      "type": "object",
+                      "properties": {
+                        "min": {
+                          "type": "integer"
+                        },
+                        "max": {
+                          "type": "integer"
+                        },
+                        "step": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "default": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "contracted_load_kw": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bill/estimate": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Monthly bill with and without solar",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "consumption_kwh",
+                  "grid_kwh"
+                ],
+                "properties": {
+                  "consumption_kwh": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Monthly household consumption"
+                  },
+                  "grid_kwh": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Monthly grid import (≤ consumption)"
+                  },
+                  "export_kwh": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "tariff_category": {
+                    "type": "string",
+                    "enum": [
+                      "urban",
+                      "rural"
+                    ]
+                  },
+                  "contracted_load_kw": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 20
+                  }
+                }
+              },
+              "example": {
+                "consumption_kwh": 180,
+                "grid_kwh": 95,
+                "export_kwh": 40,
+                "tariff_category": "urban",
+                "contracted_load_kw": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bill"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/model/info": {
+      "get": {
+        "tags": [
+          "Model"
+        ],
+        "summary": "Report of the deployed model",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/model/performance": {
+      "get": {
+        "tags": [
+          "Model"
+        ],
+        "summary": "Graph data: held-out predictions of the deployed model, its size, and adaptive retraining history",
+        "description": "`rows` are the exact predictions the saved test (or update-comparison) metrics were computed from, recorded at training time. They are not recomputed with the deployed model, which is refitted on all data and would leak. `previous` is present only for an accepted adaptive update (old model on the same day).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "timestamp": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "actual": {
+                            "type": "number"
+                          },
+                          "predicted": {
+                            "type": "number"
+                          },
+                          "previous": {
+                            "type": "number"
+                          },
+                          "radiation": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "evaluation_kind": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "test",
+                        "update",
+                        null
+                      ]
+                    },
+                    "warning": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "report": {
+                      "$ref": "#/components/schemas/ModelReport"
+                    },
+                    "active_model_bytes": {
+                      "type": "integer"
+                    },
+                    "updates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModelReport"
+                      }
+                    },
+                    "total_rows": {
+                      "type": "integer"
+                    },
+                    "complete_rows": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/model/retrain": {
+      "post": {
+        "tags": [
+          "Model"
+        ],
+        "summary": "Retrain on new readings; deploy only if better",
+        "description": "Trains a candidate on hours before the last complete new day, compares MAE with the deployed model on that day, and deploys the candidate (refitted on all hours) only if it is not worse. Needs at least 48 new hours.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or not enough data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Python ML service unavailable or upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/model/history": {
+      "get": {
+        "tags": [
+          "Model"
+        ],
+        "summary": "Database summary and all retraining comparisons",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "house_id": {
+                      "type": "string"
+                    },
+                    "database_path": {
+                      "type": "string"
+                    },
+                    "total_rows": {
+                      "type": "integer"
+                    },
+                    "complete_rows": {
+                      "type": "integer"
+                    },
+                    "latest_timestamp": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "updates": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/ModelReport"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins": {
+      "get": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Loaded backend plugins",
+        "description": "Each folder in backend/plugins is mounted at /api/plugins/<id>. See PLUGINS.md.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Plugin"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugins/appliance-timing/profile": {
+      "get": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Example plugin: average demand for each hour of day",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "hour": {
+                            "type": "integer"
+                          },
+                          "mean_kwh": {
+                            "type": "number"
+                          },
+                          "samples": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "description": "Message (string) or validation details (array)"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Reading": {
+        "type": "object",
+        "description": "One hourly reading; timestamp is the start of the hour (IST).",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2021-02-20T00:00:00+05:30"
+          },
+          "consumption_kwh": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Household consumption in the hour; null = missing (not zero)"
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "°C"
+          },
+          "humidity": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "%"
+          },
+          "cloud": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "% (not in M01 data)"
+          },
+          "radiation": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean shortwave radiation over the hour, W/m²"
+          }
+        }
+      },
+      "NewReading": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "consumption_kwh",
+          "temperature",
+          "humidity",
+          "radiation"
+        ],
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2021-02-20T00:00:00+05:30"
+          },
+          "consumption_kwh": {
+            "type": "number",
+            "minimum": 0
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "humidity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "cloud": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "radiation": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "HourlyResult": {
+        "type": "object",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2021-02-20T00:00:00+05:30"
+          },
+          "consumption_kwh": {
+            "type": "number",
+            "description": "Predicted demand"
+          },
+          "solar_kwh": {
+            "type": "number",
+            "description": "Estimated solar generation"
+          },
+          "grid_kwh": {
+            "type": "number",
+            "description": "Grid import = max(0, demand − solar)"
+          },
+          "export_kwh": {
+            "type": "number",
+            "description": "Excess solar = max(0, solar − demand)"
+          },
+          "self_use_kwh": {
+            "type": "number",
+            "description": "Solar used at home = min(demand, solar)"
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "humidity": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cloud": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "radiation": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "Totals": {
+        "type": "object",
+        "properties": {
+          "consumption_kwh": {
+            "type": "number"
+          },
+          "solar_kwh": {
+            "type": "number"
+          },
+          "grid_kwh": {
+            "type": "number"
+          },
+          "export_kwh": {
+            "type": "number"
+          },
+          "self_use_kwh": {
+            "type": "number"
+          }
+        }
+      },
+      "TariffSlab": {
+        "type": "object",
+        "properties": {
+          "up_to": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Upper limit of the slab in monthly kWh; null = no limit"
+          },
+          "rate": {
+            "type": "number",
+            "description": "₹ per kWh"
+          }
+        }
+      },
+      "Bill": {
+        "type": "object",
+        "properties": {
+          "tariff": {
+            "type": "string"
+          },
+          "slabs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TariffSlab"
+            }
+          },
+          "fixed_monthly": {
+            "type": "number",
+            "description": "₹ per month"
+          },
+          "without_solar": {
+            "type": "number",
+            "description": "₹"
+          },
+          "with_solar": {
+            "type": "number",
+            "description": "₹"
+          },
+          "savings": {
+            "type": "number",
+            "description": "₹"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "PredictRequest": {
+        "type": "object",
+        "properties": {
+          "house_id": {
+            "type": "string",
+            "default": "BR02"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "historical",
+              "live"
+            ],
+            "default": "historical"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2021-02-20T00:00:00+05:30",
+            "description": "Required in historical mode: a value from GET /api/forecast/dates"
+          },
+          "forecast_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 168,
+            "default": 24
+          },
+          "panel_capacity_kw": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 3
+          },
+          "performance_ratio": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "default": 0.8
+          },
+          "scenario_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31,
+            "default": 30,
+            "description": "Days for the monthly bill scenario"
+          },
+          "tariff_category": {
+            "type": "string",
+            "enum": [
+              "urban",
+              "rural"
+            ],
+            "description": "Optional; omit to use the configured tariff"
+          },
+          "contracted_load_kw": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 20,
+            "description": "Optional; whole kW, non-lifeline"
+          }
+        }
+      },
+      "PredictResponse": {
+        "type": "object",
+        "properties": {
+          "house_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          },
+          "hourly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HourlyResult"
+            }
+          },
+          "monthly_scenario": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Bill"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scenario_days": {
+                    "type": "integer"
+                  },
+                  "assumption": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "ModelReport": {
+        "type": "object",
+        "description": "Report saved with the deployed model.",
+        "properties": {
+          "selected": {
+            "type": "string",
+            "description": "previous_day | linear | random_forest | gradient_boosting"
+          },
+          "validation": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "mae": {
+                  "type": "number"
+                },
+                "rmse": {
+                  "type": "number"
+                },
+                "r2": {
+                  "type": "number"
+                },
+                "hours": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "test": {
+            "type": "object",
+            "properties": {
+              "mae": {
+                "type": "number"
+              },
+              "rmse": {
+                "type": "number"
+              },
+              "r2": {
+                "type": "number"
+              },
+              "hours": {
+                "type": "integer"
+              }
+            }
+          },
+          "old": {
+            "type": "object",
+            "properties": {
+              "mae": {
+                "type": "number"
+              },
+              "rmse": {
+                "type": "number"
+              },
+              "r2": {
+                "type": "number"
+              },
+              "hours": {
+                "type": "integer"
+              }
+            }
+          },
+          "candidate": {
+            "type": "object",
+            "properties": {
+              "mae": {
+                "type": "number"
+              },
+              "rmse": {
+                "type": "number"
+              },
+              "r2": {
+                "type": "number"
+              },
+              "hours": {
+                "type": "integer"
+              }
+            }
+          },
+          "accepted": {
+            "type": "boolean"
+          },
+          "trained_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "training_rows": {
+            "type": "integer"
+          },
+          "new_training_rows": {
+            "type": "integer"
+          },
+          "evaluation_start": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2021-02-20T00:00:00+05:30"
+          },
+          "data_end": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2021-02-20T00:00:00+05:30"
+          },
+          "model_bytes": {
+            "type": "integer",
+            "description": "Serialized estimator size in bytes"
+          }
+        }
+      },
+      "RawUploadRequest": {
+        "type": "object",
+        "required": [
+          "electricity_csv",
+          "weather_csv"
+        ],
+        "properties": {
+          "electricity_csv": {
+            "type": "string",
+            "description": "Raw CEEW meter CSV text with a meter column; only BR02 rows are used"
+          },
+          "weather_csv": {
+            "type": "string",
+            "description": "Raw Open-Meteo CSV text with a meter column; only M01 rows are used"
+          },
+          "commit": {
+            "type": "boolean",
+            "default": false,
+            "description": "false = preview only, true = append new complete hours"
+          }
+        }
+      },
+      "RawUploadReport": {
+        "type": "object",
+        "properties": {
+          "electricity_rows": {
+            "type": "integer"
+          },
+          "electricity_selected": {
+            "type": "integer"
+          },
+          "weather_rows": {
+            "type": "integer"
+          },
+          "weather_selected": {
+            "type": "integer"
+          },
+          "hourly_slots": {
+            "type": "integer"
+          },
+          "incomplete_hours": {
+            "type": "integer"
+          },
+          "old_hours_skipped": {
+            "type": "integer"
+          },
+          "ready": {
+            "type": "integer",
+            "description": "New complete hours that can be added"
+          },
+          "added": {
+            "type": "integer"
+          },
+          "usable_new_features": {
+            "type": "integer"
+          },
+          "latest_stored": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_new": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_new": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reading"
+            }
+          }
+        }
+      },
+      "Plugin": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "description": "Present only if the plugin failed to load"
+          }
+        }
+      }
+    }
+  }
+}

@@ -102,3 +102,8 @@ desktop.ini
 # ==============================
 ml/prepare_adaptive_ui.py
 ml/check_new_data.py
+# Config backups written by configure_uppcl.py
+ml/config.backup-*.json
+
+# Plugin-owned runtime data
+backend/plugins/*/data/

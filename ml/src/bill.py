@@ -19,4 +19,4 @@ def estimate_monthly(consumption, grid, exported=0, tariff=None):
     tariff = tariff or CFG['tariff']
     before = charge(consumption,tariff)
     after = max(0,charge(grid,tariff)-exported*tariff.get('export_rate',0))
-    return {'tariff':tariff['name'],'without_solar':round(before,2),'with_solar':round(after,2),'savings':round(before-after,2),'note':'Monthly energy and fixed charges only; actual taxes, subsidies and net-metering rules require verified tariff configuration.'}
+    return {'tariff':tariff['name'],'slabs':tariff['slabs'],'fixed_monthly':tariff['fixed_monthly'],'without_solar':round(before,2),'with_solar':round(after,2),'savings':round(before-after,2),'note':'Monthly energy and fixed charges only; actual taxes, subsidies and net-metering rules require verified tariff configuration.'}

@@ -1,18 +1,24 @@
+from threading import Lock
+from typing import Literal
 import pandas as pd
-import joblib
+import requests
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from src.config import CFG, MODEL
-from src.database import load
-from src.predict import predict
+from src.database import load, store
+from src.predict import predict, load_bundle
 from src.weather import forecast
 from src.solar import energy_balance
 from src.bill import estimate_monthly
-from src.train import train
+from src.tariffs import tariff_for, options as tariff_options
 from src.update_model import COLUMNS
-from src.database import store
 from src.etl import timestamps
-from threading import Lock
+from src.raw_upload import process_raw
+from src.retrain_history import retrain_logged, history as retraining_history
+from src.model_performance import performance
+
+# Live mode accepts readings that lag the current hour by at most this many hours.
+LIVE_MAX_LAG_HOURS = 3
 
 app = FastAPI(title='Home-Solar ML API')
 update_lock = Lock()
@@ -22,13 +28,16 @@ class Prediction(BaseModel):
     forecast_hours: int = Field(24,ge=1,le=168)
     panel_capacity_kw: float = Field(3,ge=0,le=100)
     performance_ratio: float = Field(.8,gt=0,le=1)
-    mode: str = 'historical'
+    mode: Literal['historical','live'] = 'historical'
     start: str | None = None
 
 class Bill(BaseModel):
     consumption_kwh: float = Field(ge=0)
     grid_kwh: float = Field(ge=0)
     export_kwh: float = Field(0,ge=0)
+    # Optional tariff selection; omit both to use the tariff in config.json.
+    tariff_category: Literal['urban','rural'] | None = None
+    contracted_load_kw: int | None = None
 
 class Reading(BaseModel):
     timestamp: str
@@ -46,7 +55,14 @@ def health():
 def info():
     if not MODEL.exists():
         raise HTTPException(404,'Train model first.')
-    return joblib.load(MODEL)['report']
+    return load_bundle()['report']
+
+@app.get('/model/performance')
+def model_performance():
+    if not MODEL.exists():
+        raise HTTPException(404,'Train model first.')
+    with update_lock:
+        return performance()
 
 @app.post('/predict')
 def prediction(req: Prediction):
@@ -66,11 +82,12 @@ def prediction(req: Prediction):
         elif req.mode == 'live':
             start = df.timestamp.max()+pd.Timedelta(hours=1)
             now = pd.Timestamp.now(tz=CFG['timezone']).floor('h')
-            if start != now:
-                raise ValueError('Live prediction requires readings through the last completed hour. Use historical mode for old datasets.')
-            future = forecast(start,req.forecast_hours)
-        else:
-            raise ValueError('mode must be historical or live.')
+            if not now-pd.Timedelta(hours=LIVE_MAX_LAG_HOURS) <= start <= now:
+                raise ValueError(f'Live prediction needs readings up to the last completed hour (at most {LIVE_MAX_LAG_HOURS} h behind). Latest stored hour: {df.timestamp.max().isoformat()}. Use historical mode for old datasets.')
+            try:
+                future = forecast(start,req.forecast_hours)
+            except requests.RequestException as e:
+                raise HTTPException(502,f'Weather forecast service unavailable: {e}') from e
         history = df[df.timestamp < start]
         result = energy_balance(predict(history,future),req.panel_capacity_kw,req.performance_ratio)
         cols = ['consumption_kwh','solar_kwh','grid_kwh','export_kwh','self_use_kwh']
@@ -82,9 +99,19 @@ def prediction(req: Prediction):
 
 @app.post('/bill')
 def bill(req: Bill):
-    if req.grid_kwh > req.consumption_kwh:
+    if req.grid_kwh > req.consumption_kwh + 1e-9:
         raise HTTPException(400,'Grid import exceeds consumption.')
-    return estimate_monthly(req.consumption_kwh,req.grid_kwh,req.export_kwh)
+    try:
+        tariff = None
+        if req.tariff_category is not None or req.contracted_load_kw is not None:
+            tariff = tariff_for(req.tariff_category or 'urban', req.contracted_load_kw or CFG['tariff'].get('contracted_load_kw',2))
+        return estimate_monthly(req.consumption_kwh,min(req.grid_kwh,req.consumption_kwh),req.export_kwh,tariff)
+    except ValueError as e:
+        raise HTTPException(400,str(e)) from e
+
+@app.get('/tariffs')
+def tariffs():
+    return {**tariff_options(),'default':{'name':CFG['tariff']['name'],'contracted_load_kw':CFG['tariff'].get('contracted_load_kw')}}
 
 @app.post('/readings')
 def readings(rows: list[Reading]):
@@ -112,8 +139,6 @@ def retrain():
 
 
 # Two-file raw upload; reuse the existing update lock.
-from src.raw_upload import process_raw
-
 class RawUploadRequest(BaseModel):
     electricity_csv: str
     weather_csv: str
@@ -126,8 +151,6 @@ def raw_readings(req: RawUploadRequest):
             return process_raw(req.electricity_csv, req.weather_csv, req.commit)
         except (ValueError, KeyError) as exc:
             raise HTTPException(400, str(exc)) from exc
-
-from src.retrain_history import retrain_logged, history as retraining_history
 
 @app.get("/model/history")
 def model_history():

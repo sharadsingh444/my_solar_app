@@ -23,11 +23,10 @@ app.get('/api/readings/:id',(req,res)=>{
  const limit=Number(req.query.limit || 168);if(!Number.isInteger(limit)||limit<1||limit>10000)bad('limit must be 1–10000');
  res.json(read('SELECT * FROM readings ORDER BY timestamp DESC LIMIT ?',limit).reverse());
 });
-app.get('/api/forecast/dates',(req,res)=>{
- const hours=Number(req.query.hours || 24);if(!Number.isInteger(hours)||hours<1||hours>168)bad('hours must be 1–168');
+// Valid historical start timestamps for a horizon: 168 consecutive prior hours with consumption, then `hours`
+// consecutive hours with weather. Prefix counts make each check O(1), so the scan is linear in the readings.
+function validStarts(hours){
  const rows=read('SELECT timestamp,consumption_kwh,temperature,humidity,radiation FROM readings ORDER BY timestamp');
- // Valid start i: 168 consecutive prior hours with consumption, then `hours` consecutive hours with weather.
- // Prefix counts make each check O(1), so the scan is linear in the number of readings.
  const n=rows.length,ts=rows.map(r=>Date.parse(r.timestamp));
  const gapOk=[0],used=[0],wx=[0];
  for(let k=0;k<n;k++){
@@ -40,23 +39,14 @@ app.get('/api/forecast/dates',(req,res)=>{
   const a=i-168,b=i+hours-1;
   if(gapOk[b]-gapOk[a]===b-a && used[i]-used[a]===168 && wx[i+hours]-wx[i]===hours) dates.push(rows[i].timestamp);
  }
- res.json({dates});
+ return dates;
+}
+app.get('/api/forecast/dates',(req,res)=>{
+ const hours=Number(req.query.hours || 24);if(!Number.isInteger(hours)||hours<1||hours>168)bad('hours must be 1–168');
+ res.json({dates:validStarts(hours)});
 });
-app.get('/api/model/info',async(req,res)=>res.json(await ml('GET','/model/info')));
-app.get('/api/model/performance',async(req,res)=>res.json(await ml('GET','/model/performance')));
-app.post('/api/predict',async(req,res)=>{
- const {scenario_days,tariff_category,contracted_load_kw,...input}=req.body || {};const days=scenario_days===undefined?30:Number(scenario_days);
- if(!Number.isInteger(days)||days<1||days>31)bad('scenario_days must be 1–31');
- const result=await ml('POST','/predict',input);const t=result.totals;const factor=days*24/result.hourly.length;
- const bill=await ml('POST','/bill',{consumption_kwh:t.consumption_kwh*factor,grid_kwh:t.grid_kwh*factor,export_kwh:t.export_kwh*factor,tariff_category,contracted_load_kw});
- res.json({...result,monthly_scenario:{...bill,scenario_days:days,assumption:'Forecast average day repeated; not a true monthly forecast.'}});
-});
-app.get('/api/tariffs',async(req,res)=>res.json(await ml('GET','/tariffs')));
-app.post('/api/bill/estimate',async(req,res)=>res.json(await ml('POST','/bill',req.body)));
-app.post('/api/readings',async(req,res)=>{if(!Array.isArray(req.body)||!req.body.length)bad('Provide a nonempty JSON array of hourly readings');res.json(await ml('POST','/readings',req.body));});
-app.post('/api/model/retrain',async(req,res)=>res.json(await ml('POST','/retrain')));
-app.post('/api/readings/raw',async(req,res)=>res.json(await ml('POST','/readings/raw',req.body)));
-app.get('/api/model/history',async(req,res)=>res.json(await ml('GET','/model/history')));
+// Battery-plugin (SolarSync) API in the format that team requested; backed by our model, solar estimate and tariff.
+app.use('/v1',require('./v1')({read,ml,validStarts}));
 // Backend plugins: each folder in backend/plugins exports register(router, ctx); mounted at /api/plugins/<folder>.
 const plugins=require('./plugins')(app,{read,ml});
 app.get('/api/plugins',(req,res)=>res.json({plugins}));

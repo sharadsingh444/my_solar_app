@@ -8,6 +8,7 @@ from src.config import CFG, MODEL
 from src.database import load, store
 from src.predict import predict, load_bundle
 from src.weather import forecast
+from src.stand_in import stand_in_history
 from src.solar import energy_balance
 from src.bill import estimate_monthly
 from src.tariffs import tariff_for, options as tariff_options
@@ -82,18 +83,26 @@ def prediction(req: Prediction):
         elif req.mode == 'live':
             start = df.timestamp.max()+pd.Timedelta(hours=1)
             now = pd.Timestamp.now(tz=CFG['timezone']).floor('h')
+            history = None
             if not now-pd.Timedelta(hours=LIVE_MAX_LAG_HOURS) <= start <= now:
-                raise ValueError(f'Live prediction needs readings up to the last completed hour (at most {LIVE_MAX_LAG_HOURS} h behind). Latest stored hour: {df.timestamp.max().isoformat()}. Use historical mode for old datasets.')
+                # No recent readings: forecast from tomorrow 00:00 IST with the live weather forecast and a
+                # clearly labelled stand-in usage week (see src/stand_in.py).
+                start = now.normalize()+pd.Timedelta(days=1)
+                history, source = stand_in_history(df, start)
+            else:
+                source = {'kind':'recent_readings','latest_stored_hour':df.timestamp.max().isoformat(),
+                          'note':'Usage history: real readings up to the last completed hour.'}
             try:
                 future = forecast(start,req.forecast_hours)
             except requests.RequestException as e:
                 raise HTTPException(502,f'Weather forecast service unavailable: {e}') from e
-        history = df[df.timestamp < start]
+        if req.mode == 'historical' or history is None:
+            history = df[df.timestamp < start]
         result = energy_balance(predict(history,future),req.panel_capacity_kw,req.performance_ratio)
         cols = ['consumption_kwh','solar_kwh','grid_kwh','export_kwh','self_use_kwh']
         totals = result[cols].sum().round(4).to_dict()
         result.timestamp = result.timestamp.map(lambda t:t.isoformat())
-        return {'house_id':req.house_id,'mode':req.mode,'totals':totals,'hourly':result.round(5).astype(object).where(pd.notna(result), None).to_dict('records')}
+        return {'house_id':req.house_id,'mode':req.mode,**({'weather_source':'Open-Meteo forecast','history_source':source} if req.mode=='live' else {}),'totals':totals,'hourly':result.round(5).astype(object).where(pd.notna(result), None).to_dict('records')}
     except (ValueError,FileNotFoundError) as e:
         raise HTTPException(400,str(e)) from e
 

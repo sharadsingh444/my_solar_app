@@ -1,4 +1,5 @@
 import joblib
+import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -76,13 +77,36 @@ def test_api_predict_and_bill(fresh_store):
     assert {c['id'] for c in client.get('/tariffs').json()['categories']} == {'urban', 'rural'}
 
 
-def test_api_live_mode_rejects_stale_data(fresh_store):
+def test_api_live_mode_with_stale_data_uses_labelled_stand_in_week(fresh_store, monkeypatch):
     import main
     store(synthetic_hours(hours=24*30))
     train()
-    r = TestClient(main.app).post('/predict', json={'mode': 'live'})
-    assert r.status_code == 400
-    assert 'historical mode' in r.json()['detail']
+    seen = {}
+    def fake_forecast(start, hours):
+        seen['start'] = start
+        t = pd.date_range(start, periods=hours, freq='h')
+        return pd.DataFrame({'timestamp': t, 'temperature': 20.0, 'humidity': 50.0, 'cloud': 10.0,
+                             'radiation': [max(0.0, 800*np.sin(np.pi*(h-6)/12)) for h in t.hour]})
+    monkeypatch.setattr(main, 'forecast', fake_forecast)
+    r = TestClient(main.app).post('/predict', json={'mode': 'live', 'forecast_hours': 24})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    now = pd.Timestamp.now(tz='Asia/Kolkata')
+    assert seen['start'] == now.floor('h').normalize() + pd.Timedelta(days=1)   # tomorrow 00:00 IST
+    assert body['history_source']['kind'] == 'stand_in' and body['weather_source'] == 'Open-Meteo forecast'
+    assert pd.Timestamp(body['history_source']['to']).dayofweek == (seen['start'] - pd.Timedelta(hours=1)).dayofweek
+    assert len(body['hourly']) == 24 and body['totals']['solar_kwh'] > 0
+
+
+def test_stand_in_history_is_168_consecutive_hours_before_start():
+    from src.stand_in import stand_in_history
+    df = synthetic_hours(hours=24*20)
+    start = pd.Timestamp('2026-11-29 00:00', tz='Asia/Kolkata')
+    hist, source = stand_in_history(df, start)
+    assert len(hist) == 168 and hist.timestamp.iloc[-1] == start - pd.Timedelta(hours=1)
+    assert hist.timestamp.diff().iloc[1:].eq(pd.Timedelta(hours=1)).all()
+    assert pd.Timestamp(source['to']).dayofweek == (start - pd.Timedelta(hours=1)).dayofweek
+    assert pd.Timestamp(source['to']).hour == 23
 
 
 def test_performance_graph_data_matches_saved_metrics(fresh_store):

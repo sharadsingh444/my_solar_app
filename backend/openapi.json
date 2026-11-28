@@ -391,7 +391,7 @@
           "Forecast"
         ],
         "summary": "Forecast demand, solar, grid import and monthly bill",
-        "description": "Hourly demand is predicted recursively by the deployed model; solar = capacity × radiation/1000 × performance ratio. The monthly scenario repeats the forecast average day for scenario_days.",
+        "description": "Hourly demand is predicted recursively by the deployed model; solar = capacity \u00d7 radiation/1000 \u00d7 performance ratio. The monthly scenario repeats the forecast average day for scenario_days.",
         "requestBody": {
           "required": true,
           "content": {
@@ -544,7 +544,7 @@
                   "grid_kwh": {
                     "type": "number",
                     "minimum": 0,
-                    "description": "Monthly grid import (≤ consumption)"
+                    "description": "Monthly grid import (\u2264 consumption)"
                   },
                   "export_kwh": {
                     "type": "number",
@@ -920,6 +920,219 @@
           }
         }
       }
+    },
+    "/v1/households": {
+      "servers": [
+        {
+          "url": "/",
+          "description": "Battery-plugin routes are mounted at /v1 (not under /api)"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Battery plugin (v1)"
+        ],
+        "summary": "Households (BR02 only) with forecastable date range",
+        "responses": {
+          "200": {
+            "description": "List of households"
+          }
+        }
+      }
+    },
+    "/v1/households/{id}/dates": {
+      "servers": [
+        {
+          "url": "/",
+          "description": "Battery-plugin routes are mounted at /v1 (not under /api)"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Battery plugin (v1)"
+        ],
+        "summary": "Dates with a full 24 h forecast (historical 00:00 IST starts, plus tomorrow as live)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "BR02"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "YYYY-MM-DD strings"
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/forecast/{id}": {
+      "servers": [
+        {
+          "url": "/",
+          "description": "Battery-plugin routes are mounted at /v1 (not under /api)"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Battery plugin (v1)"
+        ],
+        "summary": "24 hourly values for one day: model-predicted load_kwh, solar_kwh, marginal UPPCL price_per_kwh, temperature_c",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "BR02"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "2023-06-20"
+            }
+          },
+          {
+            "name": "panel_kw",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "default": 3,
+              "exclusiveMinimum": 0,
+              "maximum": 20
+            }
+          },
+          {
+            "name": "export_price",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "tariff_category",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "LMV1_URBAN_DOMESTIC",
+                "LMV1_RURAL_DOMESTIC"
+              ],
+              "default": "LMV1_URBAN_DOMESTIC"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hourly forecast; `source` explains where each value comes from"
+          },
+          "400": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tariff": {
+      "servers": [
+        {
+          "url": "/",
+          "description": "Battery-plugin routes are mounted at /v1 (not under /api)"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Battery plugin (v1)"
+        ],
+        "summary": "UPPCL tariff in the battery-plugin schema (urban and rural, export rate 0)",
+        "responses": {
+          "200": {
+            "description": "Tariff document"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -956,7 +1169,7 @@
               "number",
               "null"
             ],
-            "description": "°C"
+            "description": "\u00b0C"
           },
           "humidity": {
             "type": [
@@ -977,7 +1190,7 @@
               "number",
               "null"
             ],
-            "description": "Mean shortwave radiation over the hour, W/m²"
+            "description": "Mean shortwave radiation over the hour, W/m\u00b2"
           }
         }
       },
@@ -1040,11 +1253,11 @@
           },
           "grid_kwh": {
             "type": "number",
-            "description": "Grid import = max(0, demand − solar)"
+            "description": "Grid import = max(0, demand \u2212 solar)"
           },
           "export_kwh": {
             "type": "number",
-            "description": "Excess solar = max(0, solar − demand)"
+            "description": "Excess solar = max(0, solar \u2212 demand)"
           },
           "self_use_kwh": {
             "type": "number",
@@ -1108,7 +1321,7 @@
           },
           "rate": {
             "type": "number",
-            "description": "₹ per kWh"
+            "description": "\u20b9 per kWh"
           }
         }
       },
@@ -1126,19 +1339,19 @@
           },
           "fixed_monthly": {
             "type": "number",
-            "description": "₹ per month"
+            "description": "\u20b9 per month"
           },
           "without_solar": {
             "type": "number",
-            "description": "₹"
+            "description": "\u20b9"
           },
           "with_solar": {
             "type": "number",
-            "description": "₹"
+            "description": "\u20b9"
           },
           "savings": {
             "type": "number",
-            "description": "₹"
+            "description": "\u20b9"
           },
           "note": {
             "type": "string"
